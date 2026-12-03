@@ -1,1 +1,165 @@
-# ReplayEar
+<div align="center">
+
+# 🎧 ReplayEar
+
+### The "dashcam" for conversations. Never ask *"wait, what were we just talking about?"* again.
+
+ReplayEar keeps the last few minutes of audio in your phone's memory. When you need it, one tap saves it, so you can replay what was just said.
+
+![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)
+![Language](https://img.shields.io/badge/language-Kotlin-7F52FF?logo=kotlin&logoColor=white)
+![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4?logo=jetpackcompose&logoColor=white)
+![Min SDK](https://img.shields.io/badge/minSdk-26-blue)
+![Status](https://img.shields.io/badge/status-MVP-orange)
+
+</div>
+
+---
+
+## 💡 The idea
+
+Tools like NVIDIA Instant Replay and AMD ReLive let you save the last few minutes of your *screen* after something great happens. ReplayEar does the same for *sound*.
+
+You are in a conversation. Someone says something, the topic drifts, and suddenly nobody remembers what was said. Open ReplayEar (or tap the Quick Settings tile) and the last few minutes are right there, ready to replay.
+
+**Nothing is stored unless you choose to save it.** The rolling audio lives only in RAM and is constantly overwritten.
+
+## ✨ Features
+
+| | Feature | Details |
+|---|---|---|
+| 🔁 | **Rolling buffer** | Continuously keeps only the last *N* minutes of audio in memory |
+| ⏱️ | **Adjustable length** | Choose 1, 2, 3, 5 or 10 minutes |
+| 💾 | **One-tap save** | Save the buffer as a playable `.wav` clip from the app or the notification |
+| ⚡ | **Quick Settings tile** | Save a clip from the notification shade without opening the app |
+| 🔔 | **Foreground service** | A visible notification while listening, with *Save* and *Stop* actions |
+| 📂 | **Clip library** | Play back or delete saved clips inside the app |
+| 🔒 | **Private by design** | No network access, no accounts, no cloud. Everything stays on your phone |
+
+## 🧠 How it works
+
+```mermaid
+flowchart LR
+    MIC[🎤 Microphone] --> AR[AudioRecord<br/>16 kHz · mono · 16-bit]
+    AR --> RB[(RingBuffer<br/>last N minutes in RAM)]
+    RB -- "tap Save" --> SNAP[Snapshot<br/>oldest → newest]
+    SNAP --> WAV[WavWriter]
+    WAV --> FILE[📁 clip_YYYYMMDD_HHMMSS.wav]
+    FILE --> UI[Clip list · Play · Delete]
+```
+
+1. A **foreground service** reads microphone audio in small chunks.
+2. Each chunk goes into a **circular buffer**. When it is full, the oldest audio is overwritten.
+3. When you tap **Save**, the buffer is copied in chronological order and written out as a standard WAV file.
+
+**Why 16 kHz mono?** It is plenty for speech, and it keeps memory use tiny: roughly **1.9 MB per minute**, so a 3-minute buffer uses about **5.8 MB of RAM**.
+
+## 🚀 Getting started
+
+### Requirements
+
+- [Android Studio](https://developer.android.com/studio) (current stable release)
+- An Android phone running **Android 8.0 (API 26)** or newer, or an emulator
+- A USB cable and **USB debugging** enabled on your phone (Settings → About phone → tap *Build number* 7 times → Developer options → USB debugging)
+
+### Run it
+
+```bash
+git clone https://github.com/amitrockks/ReplayEar.git
+cd ReplayEar
+```
+
+1. Open the folder in Android Studio and wait for the Gradle sync to finish.
+2. Select your phone in the device dropdown.
+3. Press **Run ▶**.
+
+### Add the Quick Settings tile
+
+1. Swipe down twice to open the full Quick Settings panel.
+2. Tap the **pencil / edit** icon.
+3. Drag **Save last clip** into the active tiles.
+
+## 📱 Usage
+
+1. Open the app and tap **Start listening**. Allow the microphone and notification permissions.
+2. Pick how much audio to keep (1 to 10 minutes).
+3. Go about your day. A notification shows that ReplayEar is listening.
+4. When you need to catch up, tap **Save last N min** in the app, in the notification, or on the Quick Settings tile.
+5. Open the app and tap **Play** on the new clip.
+
+> **Tip:** When the app is stopped, the tile opens the app instead. Android only allows the microphone to start while an app is visible, so you press *Start listening* once per session.
+
+## 🗂️ Project structure
+
+```
+app/src/main/
+├── java/com/example/replayear/
+│   ├── MainActivity.kt        # Compose UI: controls, length picker, clip list
+│   ├── RecorderService.kt     # Foreground service: mic capture, save, notification
+│   ├── RingBuffer.kt          # Thread-safe circular byte buffer
+│   ├── WavWriter.kt           # Writes raw PCM to a playable .wav file
+│   └── SaveTileService.kt     # Quick Settings tile
+├── res/drawable/
+│   └── ic_tile_mic.xml        # Tile icon
+└── AndroidManifest.xml
+```
+
+## 🔐 Permissions
+
+| Permission | Why it is needed |
+|---|---|
+| `RECORD_AUDIO` | To listen to the microphone |
+| `FOREGROUND_SERVICE` | To keep listening while the app is in the background |
+| `FOREGROUND_SERVICE_MICROPHONE` | Required by Android 14+ for a microphone foreground service |
+| `POST_NOTIFICATIONS` | To show the "listening" notification on Android 13+ |
+
+ReplayEar does **not** request internet access.
+
+## ⚠️ Known limitations
+
+- **Android restricts background microphone use.** Since Android 12 and 14, the app must be opened by you to start listening. After a reboot or if the system kills the service, reopen the app.
+- **Aggressive battery managers** (Xiaomi, Oppo, Vivo, Realme, some Samsung) may stop the service. Set the app's battery usage to **Unrestricted** if that happens.
+- **Phone and VoIP calls** can take over the microphone, so the buffer may go silent during a call.
+- **Buffer length changes** apply the next time you start listening.
+- Clips are saved as **uncompressed WAV**, which is simple and reliable but larger than compressed formats.
+
+## 🗺️ Roadmap
+
+- [ ] Long-running stability tests across phone brands
+- [ ] Automatic recovery after interruptions such as calls
+- [ ] Speech-to-text on saved clips, so you can *read* the last few minutes
+- [ ] Rename and share clips
+- [ ] Auto-delete clips older than a chosen number of days
+- [ ] Compressed clips (AAC) to cut storage by about 4x
+- [ ] Home-screen widget
+- [ ] Voice-activity detection to save battery in silence
+
+## ⚖️ Privacy and responsible use
+
+Recording other people has legal and ethical consequences. Laws differ by country and region, and some require the consent of everyone being recorded.
+
+- ReplayEar is meant for **remembering your own conversations**, such as "what were we just discussing?".
+- Only keep clips of people who know and are fine with it, and follow the recording laws where you live.
+- The rolling buffer is never written to disk. Only clips you explicitly save are stored, in the app's private storage, and they are deleted if you uninstall the app.
+
+## 🛠️ Built with
+
+- [Kotlin](https://kotlinlang.org/)
+- [Jetpack Compose](https://developer.android.com/jetpack/compose) with Material 3
+- Android `AudioRecord`, foreground services, and `TileService`
+
+## 🤝 Contributing
+
+This is an early-stage project. Ideas, bug reports and pull requests are welcome. To contribute, open an issue to discuss the change first, then submit a pull request.
+
+## 📄 License
+
+No license has been chosen yet. Until one is added, all rights are reserved by the author.
+
+---
+
+<div align="center">
+
+Made with ❤️ by [@amitrockks](https://github.com/amitrockks)
+
+</div>
