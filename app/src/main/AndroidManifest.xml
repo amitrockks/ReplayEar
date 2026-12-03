@@ -27,6 +27,16 @@
             </intent-filter>
         </activity>
         <service
+            android:name=".SaveTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_mic"
+            android:label="Save last clip"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
             android:name=".RecorderService"
             android:exported="false"
             android:foregroundServiceType="microphone" />

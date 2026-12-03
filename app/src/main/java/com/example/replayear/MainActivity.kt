@@ -44,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import java.io.File
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -128,7 +130,10 @@ fun ReplayEarScreen() {
         )
 
         Text("Keep the last:", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             listOf(60, 120, 180, 300, 600).forEach { s ->
                 FilterChip(
                     selected = seconds == s,
@@ -136,7 +141,7 @@ fun ReplayEarScreen() {
                         seconds = s
                         prefs.edit().putInt("seconds", s).apply()
                     },
-                    label = { Text("${s / 60} min") }
+                    label = { Text("${s / 60}") }
                 )
             }
         }
