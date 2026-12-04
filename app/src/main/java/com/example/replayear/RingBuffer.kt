@@ -1,10 +1,13 @@
 package com.example.replayear
-
 /**
  * Fixed-size circular byte buffer. Once full, new audio overwrites the oldest audio,
  * so it always holds the most recent [capacity] bytes. Lives only in RAM.
  */
 class RingBuffer(private val capacity: Int) {
+    init {
+        require(capacity > 0) { "capacity must be positive" }
+    }
+
     private val data = ByteArray(capacity)
     private var writePos = 0
     private var size = 0
