@@ -102,7 +102,30 @@ app/src/main/
 ├── res/drawable/
 │   └── ic_tile_mic.xml        # Tile icon
 └── AndroidManifest.xml
+
+app/src/test/java/com/example/replayear/
+└── RingBufferTest.kt          # Unit tests for the circular buffer
 ```
+
+## 🧪 Testing
+
+The core data structure, `RingBuffer`, has a JUnit 4 test suite (16 tests). It runs on your computer, with no phone or emulator needed.
+
+```bash
+./gradlew test
+```
+
+Or in Android Studio: right-click `RingBufferTest` → **Run 'RingBufferTest'**. An HTML report is written to `app/build/reports/tests/testDebugUnitTest/index.html`.
+
+| Area | What is checked |
+|---|---|
+| **Basics** | Empty buffer, partial fill, exact fill, snapshots are copies and don't consume the buffer |
+| **Wrap-around** | Oldest bytes are dropped, and audio always comes back in chronological order |
+| **Edge cases** | One write larger than the whole buffer, offset and length handling, zero or negative lengths, 1-byte capacity, zero capacity rejected |
+| **Randomized** | 300 random writes (some larger than the buffer) compared against a simple "append, keep the last N bytes" model |
+| **Concurrency** | One thread writes continuously while another takes snapshots. Every snapshot must be one unbroken run of data, never a half-written mix |
+
+**Manual testing:** recording, saving and playback, plus a one-hour run with the screen locked on a Samsung phone. The service, notification and Quick Settings tile depend on the Android system, so they are checked on real devices rather than in unit tests.
 
 ## 🔐 Permissions
 
