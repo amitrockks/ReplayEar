@@ -163,7 +163,7 @@ Recording other people has legal and ethical consequences. Laws differ by countr
 
 - ReplayEar is meant for **remembering your own conversations**, such as "what were we just discussing?".
 - Only keep clips of people who know and are fine with it, and follow the recording laws where you live.
-- The rolling buffer is never written to disk. Only clips you explicitly save are stored, in the app's private storage, and they are deleted if you uninstall the app.
+- The rolling buffer is never written to disk. Only clips you explicitly save are stored, in the app's private storage (`filesDir`), which other apps cannot read. Android backups are turned off for the app (`allowBackup="false"`), so clips are not copied to your Google account, and they are deleted if you uninstall the app. Clips are not encrypted.
 
 ## 🛠️ Built with
 
