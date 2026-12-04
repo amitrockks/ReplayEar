@@ -6,6 +6,7 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import android.annotation.SuppressLint
 
 /**
  * Quick Settings tile.
@@ -46,7 +47,7 @@ class SaveTileService : TileService() {
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_mic)
         tile.updateTile()
     }
-
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun openApp() {
         val intent = Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

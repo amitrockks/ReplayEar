@@ -125,7 +125,7 @@ Or in Android Studio: right-click `RingBufferTest` → **Run 'RingBufferTest'**.
 | **Randomized** | 300 random writes (some larger than the buffer) compared against a simple "append, keep the last N bytes" model |
 | **Concurrency** | One thread writes continuously while another takes snapshots. Every snapshot must be one unbroken run of data, never a half-written mix |
 
-**Manual testing:** recording, saving and playback, plus a one-hour run with the screen locked on a Samsung phone. The service, notification and Quick Settings tile depend on the Android system, so they are checked on real devices rather than in unit tests.
+**Manual testing:** recording, saving and playback, saving a clip from the Quick Settings tile with the app closed, and a one-hour run with the screen locked, all on a Samsung phone. The service, notification and tile depend on the Android system, so they are checked on real devices rather than in unit tests.
 
 ## 🔐 Permissions
 
