@@ -34,6 +34,8 @@ You are in a conversation. Someone says something, the topic drifts, and suddenl
 | ⚡ | **Quick Settings tile** | Save a clip from the notification shade without opening the app |
 | 🔔 | **Foreground service** | A visible notification while listening, with *Save* and *Stop* actions |
 | 📂 | **Clip library** | Play back or delete saved clips inside the app |
+| ▶️ | **Built-in player** | Seek bar, pause and resume, 10-second skip back and forward, and 1x / 1.5x / 2x speed |
+| 📤 | **Share and export** | Share a clip to any app, or copy it to `Downloads/ReplayEar`, only when you choose |
 | 🔒 | **Private by design** | No network access, no accounts, no cloud. Everything stays on your phone |
 
 ## 🧠 How it works
@@ -98,9 +100,12 @@ app/src/main/
 │   ├── RecorderService.kt     # Foreground service: mic capture, save, notification
 │   ├── RingBuffer.kt          # Thread-safe circular byte buffer
 │   ├── WavWriter.kt           # Writes raw PCM to a playable .wav file
-│   └── SaveTileService.kt     # Quick Settings tile
+│   ├── SaveTileService.kt     # Quick Settings tile
+│   └── ClipExport.kt          # Share and save-to-Downloads helpers
 ├── res/drawable/
 │   └── ic_tile_mic.xml        # Tile icon
+├── res/xml/
+│   └── file_paths.xml         # FileProvider paths used for sharing
 └── AndroidManifest.xml
 
 app/src/test/java/com/example/replayear/
@@ -151,7 +156,7 @@ ReplayEar does **not** request internet access.
 - [ ] Long-running stability tests across phone brands
 - [ ] Automatic recovery after interruptions such as calls
 - [ ] Speech-to-text on saved clips, so you can *read* the last few minutes
-- [ ] Rename and share clips
+- [ ] Rename clips
 - [ ] Auto-delete clips older than a chosen number of days
 - [ ] Compressed clips (AAC) to cut storage by about 4x
 - [ ] Home-screen widget
@@ -163,7 +168,7 @@ Recording other people has legal and ethical consequences. Laws differ by countr
 
 - ReplayEar is meant for **remembering your own conversations**, such as "what were we just discussing?".
 - Only keep clips of people who know and are fine with it, and follow the recording laws where you live.
-- The rolling buffer is never written to disk. Only clips you explicitly save are stored, in the app's private storage (`filesDir`), which other apps cannot read. Android backups are turned off for the app (`allowBackup="false"`), so clips are not copied to your Google account, and they are deleted if you uninstall the app. Clips are not encrypted.
+- The rolling buffer is never written to disk. Only clips you explicitly save are stored, in the app's private storage (`filesDir`), which other apps cannot read. Android backups are turned off for the app (`allowBackup="false"`), so clips are not copied to your Google account, and they are deleted if you uninstall the app. Clips are not encrypted. Sharing a clip, or saving a copy to Downloads, is always your choice, and a copy in Downloads is no longer private to the app.
 
 ## 🛠️ Built with
 

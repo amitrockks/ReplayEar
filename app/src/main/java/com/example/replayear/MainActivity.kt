@@ -25,12 +25,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -67,21 +71,108 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private class PlayerHolder {
+/** Wraps MediaPlayer and exposes its state to Compose. Call everything from the main thread. */
+private class ClipPlayer {
     private var mp: MediaPlayer? = null
-    fun play(path: String, onDone: () -> Unit) {
-        stop()
-        mp = MediaPlayer().apply {
-            setDataSource(path)
-            setOnCompletionListener { onDone() }
-            prepare()
-            start()
+
+    var path by mutableStateOf<String?>(null); private set
+    var isPlaying by mutableStateOf(false); private set
+    var positionMs by mutableIntStateOf(0); private set
+    var durationMs by mutableIntStateOf(0); private set
+    var speed by mutableFloatStateOf(1f); private set
+
+    fun load(newPath: String) {
+        release()
+        val player = MediaPlayer()
+        try {
+            player.setDataSource(newPath)
+            player.setOnCompletionListener {
+                isPlaying = false
+                positionMs = durationMs
+            }
+            player.prepare()
+        } catch (e: Exception) {
+            player.release()
+            throw e
+        }
+        mp = player
+        path = newPath
+        durationMs = player.duration
+        positionMs = 0
+        play()
+    }
+
+    fun toggle() {
+        val player = mp ?: return
+        if (player.isPlaying) pause() else {
+            if (positionMs >= durationMs - 200) player.seekTo(0)
+            play()
         }
     }
-    fun stop() {
+
+    private fun play() {
+        val player = mp ?: return
+        player.start()
+        applySpeed()
+        isPlaying = true
+    }
+
+    private fun pause() {
+        mp?.pause()
+        isPlaying = false
+    }
+
+    fun seekTo(ms: Int) {
+        val player = mp ?: return
+        val target = ms.coerceIn(0, durationMs)
+        player.seekTo(target)
+        positionMs = target
+    }
+
+    fun skip(deltaMs: Int) = seekTo(positionMs + deltaMs)
+
+    fun cycleSpeed() {
+        speed = when (speed) {
+            1f -> 1.5f
+            1.5f -> 2f
+            else -> 1f
+        }
+        if (isPlaying) applySpeed()
+    }
+
+    /** Only called while playing, because on some versions changing speed on a paused player starts it. */
+    private fun applySpeed() {
+        val player = mp ?: return
+        try {
+            player.playbackParams = player.playbackParams.setSpeed(speed)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Refreshes the position for the seek bar. */
+    fun tick() {
+        val player = mp ?: return
+        try {
+            if (player.isPlaying) positionMs = player.currentPosition
+        } catch (_: Exception) {
+        }
+    }
+
+    fun release() {
         try { mp?.release() } catch (_: Exception) {}
         mp = null
+        path = null
+        isPlaying = false
+        positionMs = 0
+        durationMs = 0
     }
+}
+
+private fun formatTime(ms: Int): String {
+    val totalSeconds = ms / 1000
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
 
 private fun listClips(context: Context): List<File> =
@@ -99,6 +190,52 @@ private fun sendToService(context: Context, action: String) {
     context.startService(Intent(context, RecorderService::class.java).setAction(action))
 }
 
+@Composable
+private fun PlayerPanel(player: ClipPlayer) {
+    val name = player.path?.let { File(it).nameWithoutExtension } ?: return
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(name, style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = { player.release() }) { Text("Close") }
+            }
+            Slider(
+                value = player.positionMs.toFloat(),
+                onValueChange = { player.seekTo(it.toInt()) },
+                valueRange = 0f..player.durationMs.coerceAtLeast(1).toFloat()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(formatTime(player.positionMs), style = MaterialTheme.typography.bodySmall)
+                Text(formatTime(player.durationMs), style = MaterialTheme.typography.bodySmall)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { player.skip(-10_000) }) { Text("⏪ 10s") }
+                Button(onClick = { player.toggle() }) {
+                    Text(if (player.isPlaying) "Pause" else "Play")
+                }
+                TextButton(onClick = { player.skip(10_000) }) { Text("10s ⏩") }
+                OutlinedButton(onClick = { player.cycleSpeed() }) {
+                    Text(if (player.speed % 1f == 0f) "${player.speed.toInt()}x" else "${player.speed}x")
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReplayEarScreen() {
@@ -110,11 +247,16 @@ fun ReplayEarScreen() {
 
     var seconds by remember { mutableIntStateOf(prefs.getInt("seconds", 180)) }
     var clips by remember { mutableStateOf(listClips(context)) }
-    var playingPath by remember { mutableStateOf<String?>(null) }
-    val player = remember { PlayerHolder() }
+    val player = remember { ClipPlayer() }
 
     LaunchedEffect(version) { clips = listClips(context) }
-    DisposableEffect(Unit) { onDispose { player.stop() } }
+    LaunchedEffect(Unit) {
+        while (true) {
+            player.tick()
+            delay(200)
+        }
+    }
+    DisposableEffect(Unit) { onDispose { player.release() } }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -183,12 +325,14 @@ fun ReplayEarScreen() {
         Spacer(Modifier.height(8.dp))
         Text("Saved clips", style = MaterialTheme.typography.titleMedium)
 
+        PlayerPanel(player)
+
         if (clips.isEmpty()) {
             Text("No clips yet.", style = MaterialTheme.typography.bodySmall)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(clips, key = { it.absolutePath }) { file ->
-                val isPlaying = playingPath == file.absolutePath
+                val isCurrent = player.path == file.absolutePath
                 var menuOpen by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -201,18 +345,16 @@ fun ReplayEarScreen() {
                         Text("$secs sec", style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = {
-                        if (isPlaying) {
-                            player.stop()
-                            playingPath = null
+                        if (isCurrent) {
+                            player.toggle()
                         } else {
                             try {
-                                player.play(file.absolutePath) { playingPath = null }
-                                playingPath = file.absolutePath
+                                player.load(file.absolutePath)
                             } catch (e: Exception) {
                                 Toast.makeText(context, "Could not play clip", Toast.LENGTH_SHORT).show()
                             }
                         }
-                    }) { Text(if (isPlaying) "Stop" else "Play") }
+                    }) { Text(if (isCurrent && player.isPlaying) "Pause" else "Play") }
 
                     Box {
                         TextButton(onClick = { menuOpen = true }) { Text("⋮") }
@@ -256,7 +398,7 @@ fun ReplayEarScreen() {
                                 text = { Text("Delete") },
                                 onClick = {
                                     menuOpen = false
-                                    if (isPlaying) { player.stop(); playingPath = null }
+                                    if (isCurrent) player.release()
                                     file.delete()
                                     RecorderService.clipsVersion.value += 1
                                 }
