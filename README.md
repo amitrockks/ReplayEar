@@ -12,6 +12,10 @@ ReplayEar keeps the last few minutes of audio in your phone's memory. When you n
 ![Min SDK](https://img.shields.io/badge/minSdk-26-blue)
 ![Status](https://img.shields.io/badge/status-MVP-orange)
 
+<br>
+
+<img src="docs/screenshot-main.jpg" width="280" alt="ReplayEar main screen: listening, buffer meter, save button and a saved clip">
+
 </div>
 
 ---
@@ -34,8 +38,8 @@ You are in a conversation. Someone says something, the topic drifts, and suddenl
 | ⚡ | **Quick Settings tile** | Save a clip from the notification shade without opening the app |
 | 🔔 | **Foreground service** | A visible notification while listening, with *Save* and *Stop* actions |
 | 📂 | **Clip library** | Play back or delete saved clips inside the app |
-| ▶️ | **Built-in player** | Seek bar, pause and resume, 10-second skip back and forward, and 1x / 1.5x / 2x speed |
-| 📤 | **Share and export** | Share a clip to any app, or copy it to `Downloads/ReplayEar`, only when you choose |
+| ▶️ | **Built-in player** | Seek bar, pause and resume, 10-second skip back and forward, and 1x / 1.5x / 2x speed || 📤 | **Share and export** | Share a clip to any app, or copy it to `Downloads/ReplayEar`, only when you choose |
+| 📊 | **Live buffer meter** | See at a glance how much audio is currently held |
 | 🔒 | **Private by design** | No network access, no accounts, no cloud. Everything stays on your phone |
 
 ## 🧠 How it works
@@ -101,7 +105,8 @@ app/src/main/
 │   ├── RingBuffer.kt          # Thread-safe circular byte buffer
 │   ├── WavWriter.kt           # Writes raw PCM to a playable .wav file
 │   ├── SaveTileService.kt     # Quick Settings tile
-│   └── ClipExport.kt          # Share and save-to-Downloads helpers
+│   ├── ClipExport.kt          # Share and save-to-Downloads helpers
+│   └── ReplayEarTheme.kt      # Colors and typography (dark theme)
 ├── res/drawable/
 │   └── ic_tile_mic.xml        # Tile icon
 ├── res/xml/
@@ -140,7 +145,6 @@ Or in Android Studio: right-click `RingBufferTest` → **Run 'RingBufferTest'**.
 | `FOREGROUND_SERVICE` | To keep listening while the app is in the background |
 | `FOREGROUND_SERVICE_MICROPHONE` | Required by Android 14+ for a microphone foreground service |
 | `POST_NOTIFICATIONS` | To show the "listening" notification on Android 13+ |
-
 ReplayEar does **not** request internet access.
 
 ## ⚠️ Known limitations
@@ -155,7 +159,7 @@ ReplayEar does **not** request internet access.
 
 - [ ] Long-running stability tests across phone brands
 - [ ] Automatic recovery after interruptions such as calls
-- [ ] Speech-to-text on saved clips, so you can *read* the last few minutes
+- [ ] Speech-to-text on saved clips. Google's on-device engine was tried, but its Hindi accuracy was too poor, so it was dropped for now
 - [ ] Rename clips
 - [ ] Auto-delete clips older than a chosen number of days
 - [ ] Compressed clips (AAC) to cut storage by about 4x
@@ -169,7 +173,6 @@ Recording other people has legal and ethical consequences. Laws differ by countr
 - ReplayEar is meant for **remembering your own conversations**, such as "what were we just discussing?".
 - Only keep clips of people who know and are fine with it, and follow the recording laws where you live.
 - The rolling buffer is never written to disk. Only clips you explicitly save are stored, in the app's private storage (`filesDir`), which other apps cannot read. Android backups are turned off for the app (`allowBackup="false"`), so clips are not copied to your Google account, and they are deleted if you uninstall the app. Clips are not encrypted. Sharing a clip, or saving a copy to Downloads, is always your choice, and a copy in Downloads is no longer private to the app.
-
 ## 🛠️ Built with
 
 - [Kotlin](https://kotlinlang.org/)
