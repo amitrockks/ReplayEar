@@ -1,8 +1,6 @@
 package com.example.replayear
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.media.MediaPlayer
@@ -22,13 +20,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -62,7 +57,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -254,10 +248,6 @@ fun ReplayEarScreen() {
     var seconds by remember { mutableIntStateOf(prefs.getInt("seconds", 180)) }
     var clips by remember { mutableStateOf(listClips(context)) }
     val player = remember { ClipPlayer() }
-    var languageTag by remember { mutableStateOf(prefs.getString("lang", "hi-IN") ?: "hi-IN") }
-    var transcribingPath by remember { mutableStateOf<String?>(null) }
-    var transcribingStatus by remember { mutableStateOf("") }
-    var viewing by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(version) { clips = listClips(context) }
     LaunchedEffect(Unit) {
@@ -276,48 +266,6 @@ fun ReplayEarScreen() {
         } else {
             Toast.makeText(context, "Microphone permission is required", Toast.LENGTH_LONG).show()
         }
-    }
-
-    viewing?.let { clip ->
-        val transcriptFile = Transcriber.transcriptFile(clip)
-        val transcriptText = remember(clip) {
-            try { transcriptFile.readText() } catch (_: Exception) { "" }
-        }
-        AlertDialog(
-            onDismissRequest = { viewing = null },
-            title = { Text("Transcript") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Approximate. Check anything important against the audio.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Box(
-                        modifier = Modifier
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        Text(transcriptText)
-                    }
-                }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("ReplayEar transcript", transcriptText))
-                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
-                    }) { Text("Copy") }
-                    TextButton(onClick = { viewing = null }) { Text("Close") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    transcriptFile.delete()
-                    viewing = null
-                }) { Text("Delete") }
-            }
-        )
     }
 
     Column(
@@ -352,20 +300,6 @@ fun ReplayEarScreen() {
                 "Length changes apply the next time you start.",
                 style = MaterialTheme.typography.bodySmall
             )
-        }
-
-        Text("Transcribe in:", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("hi-IN" to "Hindi", "en-US" to "English").forEach { (tag, label) ->
-                FilterChip(
-                    selected = languageTag == tag,
-                    onClick = {
-                        languageTag = tag
-                        prefs.edit().putString("lang", tag).apply()
-                    },
-                    label = { Text(label) }
-                )
-            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -409,9 +343,6 @@ fun ReplayEarScreen() {
                         Text(file.nameWithoutExtension, style = MaterialTheme.typography.bodyMedium)
                         val secs = (file.length() - 44) / (RecorderService.SAMPLE_RATE * 2)
                         Text("$secs sec", style = MaterialTheme.typography.bodySmall)
-                        if (transcribingPath == file.absolutePath) {
-                            Text(transcribingStatus, style = MaterialTheme.typography.bodySmall)
-                        }
                     }
                     TextButton(onClick = {
                         if (isCurrent) {
@@ -464,58 +395,11 @@ fun ReplayEarScreen() {
                                 }
                             )
                             DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (Transcriber.transcriptFile(file).exists()) "View transcript"
-                                        else "Transcribe"
-                                    )
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    if (Transcriber.transcriptFile(file).exists()) {
-                                        viewing = file
-                                    } else if (!Transcriber.isSupported()) {
-                                        Toast.makeText(
-                                            context,
-                                            "Transcription needs Android 12 or newer",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    } else if (transcribingPath != null) {
-                                        Toast.makeText(
-                                            context,
-                                            "Already transcribing another clip",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        transcribingPath = file.absolutePath
-                                        transcribingStatus = "Starting..."
-                                        scope.launch {
-                                            val result = try {
-                                                Transcriber.transcribe(
-                                                    file,
-                                                    Locale.forLanguageTag(languageTag)
-                                                ) { transcribingStatus = it }
-                                            } catch (e: Exception) {
-                                                TranscribeResult.Failure(e.message ?: "Transcription failed")
-                                            }
-                                            transcribingPath = null
-                                            when (result) {
-                                                is TranscribeResult.Success -> viewing = file
-                                                is TranscribeResult.Failure -> Toast.makeText(
-                                                    context, result.message, Toast.LENGTH_LONG
-                                                ).show()
-                                            }
-                                        }
-                                    }
-                                }
-                            )
-                            DropdownMenuItem(
                                 text = { Text("Delete") },
                                 onClick = {
                                     menuOpen = false
                                     if (isCurrent) player.release()
                                     file.delete()
-                                    Transcriber.transcriptFile(file).delete()
                                     RecorderService.clipsVersion.value += 1
                                 }
                             )
