@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🎧 ReplayEar
+<img src="docs/icon.png" width="96" alt="ReplayEar icon">
+
+# ReplayEar
 
 ### The "dashcam" for conversations. Never ask *"wait, what were we just talking about?"* again.
 
