@@ -41,6 +41,8 @@ class RecorderService : Service() {
 
         /** Observed by the UI. */
         val running = MutableStateFlow(false)
+        val startedAt = MutableStateFlow(0L)
+        val activeSeconds = MutableStateFlow(0)
         val clipsVersion = MutableStateFlow(0)
 
         fun clipsDir(context: Context): File =
@@ -109,6 +111,8 @@ class RecorderService : Service() {
             recorder = rec
             recording = true
             running.value = true
+            activeSeconds.value = seconds
+            startedAt.value = System.currentTimeMillis()
             rec.startRecording()
 
             readThread = Thread {
@@ -134,6 +138,8 @@ class RecorderService : Service() {
         readThread = null
         ring = null
         running.value = false
+        startedAt.value = 0L
+        activeSeconds.value = 0
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 

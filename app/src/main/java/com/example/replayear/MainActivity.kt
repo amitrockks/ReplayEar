@@ -8,31 +8,44 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,13 +56,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -57,13 +75,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+            ReplayEarTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
                     ReplayEarScreen()
                 }
             }
@@ -149,7 +176,6 @@ private class ClipPlayer {
         }
     }
 
-    /** Refreshes the position for the seek bar. */
     fun tick() {
         val player = mp ?: return
         try {
@@ -175,6 +201,22 @@ private fun formatTime(ms: Int): String {
     return "$minutes:${seconds.toString().padStart(2, '0')}"
 }
 
+/** clip_20261208_161230.wav -> "8 Dec, 4:12 pm" */
+private fun clipTitle(file: File): String {
+    val stamp = file.nameWithoutExtension.removePrefix("clip_")
+    return try {
+        val date = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(stamp)
+        SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(date!!)
+    } catch (_: Exception) {
+        file.nameWithoutExtension
+    }
+}
+
+private fun clipDurationMs(file: File): Int {
+    val seconds = (file.length() - 44) / (RecorderService.SAMPLE_RATE * 2)
+    return (seconds.coerceAtLeast(0) * 1000).toInt()
+}
+
 private fun listClips(context: Context): List<File> =
     RecorderService.clipsDir(context).listFiles { f -> f.extension == "wav" }
         ?.sortedByDescending { it.lastModified() } ?: emptyList()
@@ -190,63 +232,255 @@ private fun sendToService(context: Context, action: String) {
     context.startService(Intent(context, RecorderService::class.java).setAction(action))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Building blocks
+// ---------------------------------------------------------------------------------------------
+
 @Composable
-private fun PlayerPanel(player: ClipPlayer) {
-    val name = player.path?.let { File(it).nameWithoutExtension } ?: return
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+private fun SectionLabel(text: String) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        color = ReplayColors.TextMuted
+    )
+}
+
+@Composable
+private fun PulseRing() {
+    val transition = rememberInfiniteTransition(label = "pulse")
+    val t by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing)),
+        label = "ring"
+    )
+    Box(
+        Modifier
+            .size((96 + 54 * t).dp)
+            .clip(CircleShape)
+            .background(ReplayColors.Accent.copy(alpha = 0.28f * (1f - t)))
+    )
+}
+
+@Composable
+private fun ListenButton(running: Boolean, onClick: () -> Unit) {
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(150.dp)) {
+        if (running) PulseRing()
+        Box(
+            modifier = Modifier
+                .size(96.dp)
+                .clip(CircleShape)
+                .background(if (running) ReplayColors.Accent else ReplayColors.SurfaceHigh)
+                .border(
+                    1.dp,
+                    if (running) ReplayColors.Accent else ReplayColors.Outline,
+                    CircleShape
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(name, style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { player.release() }) { Text("Close") }
-            }
-            Slider(
-                value = player.positionMs.toFloat(),
-                onValueChange = { player.seekTo(it.toInt()) },
-                valueRange = 0f..player.durationMs.coerceAtLeast(1).toFloat()
+            Text(
+                if (running) "STOP" else "START",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (running) ReplayColors.OnAccent else ReplayColors.Accent
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+        }
+    }
+}
+
+@Composable
+private fun SegmentedRow(
+    options: List<Pair<Int, String>>,
+    selected: Int,
+    onSelect: (Int) -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(ReplayColors.Surface)
+            .border(1.dp, ReplayColors.Outline, shape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isSelected) ReplayColors.SurfaceHigh else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(formatTime(player.positionMs), style = MaterialTheme.typography.bodySmall)
-                Text(formatTime(player.durationMs), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (isSelected) ReplayColors.Accent else ReplayColors.TextMuted
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ClipCard(
+    file: File,
+    player: ClipPlayer,
+    onShare: () -> Unit,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    val isCurrent = player.path == file.absolutePath
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ReplayColors.Surface,
+        border = BorderStroke(
+            1.dp,
+            if (isCurrent) ReplayColors.Accent.copy(alpha = 0.55f) else ReplayColors.Outline
+        )
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                TextButton(onClick = { player.skip(-10_000) }) { Text("⏪ 10s") }
-                Button(onClick = { player.toggle() }) {
-                    Text(if (player.isPlaying) "Pause" else "Play")
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isCurrent && player.isPlaying) ReplayColors.Accent
+                            else ReplayColors.SurfaceHigh
+                        )
+                        .clickable {
+                            if (isCurrent) {
+                                player.toggle()
+                            } else {
+                                try {
+                                    player.load(file.absolutePath)
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Could not play clip", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (isCurrent && player.isPlaying) "❚❚" else "▶",
+                        color = if (isCurrent && player.isPlaying) ReplayColors.OnAccent
+                        else ReplayColors.Accent
+                    )
                 }
-                TextButton(onClick = { player.skip(10_000) }) { Text("10s ⏩") }
-                OutlinedButton(onClick = { player.cycleSpeed() }) {
-                    Text(if (player.speed % 1f == 0f) "${player.speed.toInt()}x" else "${player.speed}x")
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        clipTitle(file),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ReplayColors.TextPrimary
+                    )
+                    Text(
+                        formatTime(clipDurationMs(file)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                }
+
+                Box {
+                    TextButton(onClick = { menuOpen = true }) {
+                        Text("⋮", color = ReplayColors.TextMuted)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Share") },
+                            onClick = { menuOpen = false; onShare() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Save to Downloads") },
+                            onClick = { menuOpen = false; onDownload() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = ReplayColors.Danger) },
+                            onClick = { menuOpen = false; onDelete() }
+                        )
+                    }
+                }
+            }
+
+            if (isCurrent) {
+                Spacer(Modifier.height(8.dp))
+                Slider(
+                    value = player.positionMs.toFloat(),
+                    onValueChange = { player.seekTo(it.toInt()) },
+                    valueRange = 0f..player.durationMs.coerceAtLeast(1).toFloat(),
+                    colors = SliderDefaults.colors(
+                        thumbColor = ReplayColors.Accent,
+                        activeTrackColor = ReplayColors.Accent,
+                        inactiveTrackColor = ReplayColors.Outline
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        formatTime(player.positionMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                    Text(
+                        formatTime(player.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { player.skip(-10_000) }) {
+                        Text("−10s", style = MaterialTheme.typography.labelLarge, color = ReplayColors.Accent)
+                    }
+                    TextButton(onClick = { player.skip(10_000) }) {
+                        Text("+10s", style = MaterialTheme.typography.labelLarge, color = ReplayColors.Accent)
+                    }
+                    TextButton(onClick = { player.cycleSpeed() }) {
+                        val label = if (player.speed % 1f == 0f) "${player.speed.toInt()}x" else "${player.speed}x"
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = ReplayColors.Accent)
+                    }
+                    TextButton(onClick = { player.release() }) {
+                        Text("CLOSE", style = MaterialTheme.typography.labelLarge, color = ReplayColors.TextMuted)
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+// ---------------------------------------------------------------------------------------------
+// Screen
+// ---------------------------------------------------------------------------------------------
+
 @Composable
 fun ReplayEarScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val running by RecorderService.running.collectAsState()
+    val startedAt by RecorderService.startedAt.collectAsState()
+    val activeSeconds by RecorderService.activeSeconds.collectAsState()
     val version by RecorderService.clipsVersion.collectAsState()
     val prefs = remember { context.getSharedPreferences("replayear", Context.MODE_PRIVATE) }
 
     var seconds by remember { mutableIntStateOf(prefs.getInt("seconds", 180)) }
     var clips by remember { mutableStateOf(listClips(context)) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val player = remember { ClipPlayer() }
 
     LaunchedEffect(version) { clips = listClips(context) }
@@ -254,6 +488,12 @@ fun ReplayEarScreen() {
         while (true) {
             player.tick()
             delay(200)
+        }
+    }
+    LaunchedEffect(running) {
+        while (running) {
+            now = System.currentTimeMillis()
+            delay(1000)
         }
     }
     DisposableEffect(Unit) { onDispose { player.release() } }
@@ -268,144 +508,179 @@ fun ReplayEarScreen() {
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("ReplayEar", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            if (running) "Listening. Audio stays in memory until you tap Save."
-            else "Stopped. Nothing is being recorded.",
-            style = MaterialTheme.typography.bodyMedium
-        )
+    val shownSeconds = if (running && activeSeconds > 0) activeSeconds else seconds
+    val bufferedSeconds =
+        if (running && startedAt > 0 && activeSeconds > 0)
+            ((now - startedAt) / 1000).toInt().coerceIn(0, activeSeconds)
+        else 0
+    val progress = if (activeSeconds > 0) bufferedSeconds.toFloat() / activeSeconds else 0f
 
-        Text("Keep the last:", style = MaterialTheme.typography.titleSmall)
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(60, 120, 180, 300, 600).forEach { s ->
-                FilterChip(
-                    selected = seconds == s,
-                    onClick = {
-                        seconds = s
-                        prefs.edit().putInt("seconds", s).apply()
-                    },
-                    label = { Text("${s / 60} min") }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().systemBarsPadding(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Header
+        item {
+            Column {
+                Text(
+                    "ReplayEar",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = ReplayColors.TextPrimary
+                )
+                Text(
+                    "REWIND THE LAST FEW MINUTES",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ReplayColors.TextMuted
                 )
             }
         }
-        if (running) {
-            Text(
-                "Length changes apply the next time you start.",
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (!running) {
-                Button(onClick = {
-                    val perms = buildList {
-                        add(Manifest.permission.RECORD_AUDIO)
-                        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-                    }.toTypedArray()
-                    permissionLauncher.launch(perms)
-                }) { Text("Start listening") }
-            } else {
-                OutlinedButton(onClick = { sendToService(context, RecorderService.ACTION_STOP) }) {
-                    Text("Stop")
+        // Status card
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = ReplayColors.Surface,
+                border = BorderStroke(1.dp, ReplayColors.Outline)
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ListenButton(running = running) {
+                        if (running) {
+                            sendToService(context, RecorderService.ACTION_STOP)
+                        } else {
+                            val perms = buildList {
+                                add(Manifest.permission.RECORD_AUDIO)
+                                if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                            }.toTypedArray()
+                            permissionLauncher.launch(perms)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (running) "LISTENING" else "OFF",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (running) ReplayColors.Accent else ReplayColors.TextMuted
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = ReplayColors.Accent,
+                        trackColor = ReplayColors.Outline
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (running)
+                            "${formatTime(bufferedSeconds * 1000)} / ${formatTime(activeSeconds * 1000)} IN BUFFER"
+                        else "NOTHING IS BEING RECORDED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
                 }
             }
-            Button(
-                enabled = running,
-                onClick = { sendToService(context, RecorderService.ACTION_SAVE) }
-            ) { Text("Save last ${seconds / 60} min") }
         }
 
-        Spacer(Modifier.height(8.dp))
-        Text("Saved clips", style = MaterialTheme.typography.titleMedium)
+        // Save button
+        item {
+            Button(
+                onClick = { sendToService(context, RecorderService.ACTION_SAVE) },
+                enabled = running,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ReplayColors.Accent,
+                    contentColor = ReplayColors.OnAccent,
+                    disabledContainerColor = ReplayColors.SurfaceHigh,
+                    disabledContentColor = ReplayColors.TextMuted
+                )
+            ) {
+                Text(
+                    "SAVE LAST ${shownSeconds / 60} MIN",
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
 
-        PlayerPanel(player)
+        // Settings
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionLabel("Buffer length")
+                SegmentedRow(
+                    options = listOf(60 to "1m", 120 to "2m", 180 to "3m", 300 to "5m", 600 to "10m"),
+                    selected = seconds,
+                    onSelect = {
+                        seconds = it
+                        prefs.edit().putInt("seconds", it).apply()
+                    }
+                )
+                if (running) {
+                    Text(
+                        "Applies the next time you start listening.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                }
+            }
+        }
+
+        // Clips
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SectionLabel("Clips")
+                SectionLabel("${clips.size}")
+            }
+        }
 
         if (clips.isEmpty()) {
-            Text("No clips yet.", style = MaterialTheme.typography.bodySmall)
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            item {
+                Text(
+                    "No clips yet. Start listening, then tap Save.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ReplayColors.TextMuted
+                )
+            }
+        } else {
             items(clips, key = { it.absolutePath }) { file ->
-                val isCurrent = player.path == file.absolutePath
-                var menuOpen by remember { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(file.nameWithoutExtension, style = MaterialTheme.typography.bodyMedium)
-                        val secs = (file.length() - 44) / (RecorderService.SAMPLE_RATE * 2)
-                        Text("$secs sec", style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = {
-                        if (isCurrent) {
-                            player.toggle()
+                ClipCard(
+                    file = file,
+                    player = player,
+                    onShare = { ClipExport.share(context, file) },
+                    onDownload = {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                            Toast.makeText(
+                                context,
+                                "Needs Android 10 or newer. Use Share instead.",
+                                Toast.LENGTH_LONG
+                            ).show()
                         } else {
-                            try {
-                                player.load(file.absolutePath)
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Could not play clip", Toast.LENGTH_SHORT).show()
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    ClipExport.saveToDownloads(context, file)
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (ok) "Saved to Downloads/ReplayEar" else "Could not save the clip",
+                                    Toast.LENGTH_LONG
+                                ).show()
                             }
                         }
-                    }) { Text(if (isCurrent && player.isPlaying) "Pause" else "Play") }
-
-                    Box {
-                        TextButton(onClick = { menuOpen = true }) { Text("⋮") }
-                        DropdownMenu(
-                            expanded = menuOpen,
-                            onDismissRequest = { menuOpen = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Share") },
-                                onClick = {
-                                    menuOpen = false
-                                    ClipExport.share(context, file)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Save to Downloads") },
-                                onClick = {
-                                    menuOpen = false
-                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                                        Toast.makeText(
-                                            context,
-                                            "Needs Android 10 or newer. Use Share instead.",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    } else {
-                                        scope.launch {
-                                            val ok = withContext(Dispatchers.IO) {
-                                                ClipExport.saveToDownloads(context, file)
-                                            }
-                                            Toast.makeText(
-                                                context,
-                                                if (ok) "Saved to Downloads/ReplayEar"
-                                                else "Could not save the clip",
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        }
-                                    }
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Delete") },
-                                onClick = {
-                                    menuOpen = false
-                                    if (isCurrent) player.release()
-                                    file.delete()
-                                    RecorderService.clipsVersion.value += 1
-                                }
-                            )
-                        }
+                    },
+                    onDelete = {
+                        if (player.path == file.absolutePath) player.release()
+                        file.delete()
+                        RecorderService.clipsVersion.value += 1
                     }
-                }
+                )
             }
         }
     }
