@@ -11,7 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +23,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -37,15 +42,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,6 +103,7 @@ private fun sendToService(context: Context, action: String) {
 @Composable
 fun ReplayEarScreen() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val running by RecorderService.running.collectAsState()
     val version by RecorderService.clipsVersion.collectAsState()
     val prefs = remember { context.getSharedPreferences("replayear", Context.MODE_PRIVATE) }
@@ -141,7 +149,7 @@ fun ReplayEarScreen() {
                         seconds = s
                         prefs.edit().putInt("seconds", s).apply()
                     },
-                    label = { Text("${s / 60}") }
+                    label = { Text("${s / 60} min") }
                 )
             }
         }
@@ -181,6 +189,7 @@ fun ReplayEarScreen() {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(clips, key = { it.absolutePath }) { file ->
                 val isPlaying = playingPath == file.absolutePath
+                var menuOpen by remember { mutableStateOf(false) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -204,11 +213,56 @@ fun ReplayEarScreen() {
                             }
                         }
                     }) { Text(if (isPlaying) "Stop" else "Play") }
-                    TextButton(onClick = {
-                        if (isPlaying) { player.stop(); playingPath = null }
-                        file.delete()
-                        RecorderService.clipsVersion.value += 1
-                    }) { Text("Delete") }
+
+                    Box {
+                        TextButton(onClick = { menuOpen = true }) { Text("⋮") }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Share") },
+                                onClick = {
+                                    menuOpen = false
+                                    ClipExport.share(context, file)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Save to Downloads") },
+                                onClick = {
+                                    menuOpen = false
+                                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                                        Toast.makeText(
+                                            context,
+                                            "Needs Android 10 or newer. Use Share instead.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else {
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.IO) {
+                                                ClipExport.saveToDownloads(context, file)
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "Saved to Downloads/ReplayEar"
+                                                else "Could not save the clip",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete") },
+                                onClick = {
+                                    menuOpen = false
+                                    if (isPlaying) { player.stop(); playingPath = null }
+                                    file.delete()
+                                    RecorderService.clipsVersion.value += 1
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
