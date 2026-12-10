@@ -41,6 +41,7 @@ You are in a conversation. Someone says something, the topic drifts, and suddenl
 | 🔔 | **Foreground service** | A visible notification while listening, with *Save* and *Stop* actions |
 | 📂 | **Clip library** | Play back or delete saved clips inside the app |
 | ▶️ | **Built-in player** | Seek bar, pause and resume, 10-second skip back and forward, and 1x / 1.5x / 2x speed || 📤 | **Share and export** | Share a clip to any app, or copy it to `Downloads/ReplayEar`, only when you choose |
+| ✂️ | **Trim clips** | Pick a start and end on a waveform, preview the selection, then save it as a new clip or replace the original |
 | 📊 | **Live buffer meter** | See at a glance how much audio is currently held |
 | 🔒 | **Private by design** | No network access, no accounts, no cloud. Everything stays on your phone |
 
@@ -106,6 +107,7 @@ app/src/main/
 │   ├── RecorderService.kt     # Foreground service: mic capture, save, notification
 │   ├── RingBuffer.kt          # Thread-safe circular byte buffer
 │   ├── WavWriter.kt           # Writes raw PCM to a playable .wav file
+│   ├── WavTrimmer.kt          # Cuts a time range out of a clip, and computes the waveform
 │   ├── SaveTileService.kt     # Quick Settings tile
 │   ├── ClipExport.kt          # Share and save-to-Downloads helpers
 │   └── ReplayEarTheme.kt      # Colors and typography (dark theme)
@@ -116,12 +118,13 @@ app/src/main/
 └── AndroidManifest.xml
 
 app/src/test/java/com/example/replayear/
-└── RingBufferTest.kt          # Unit tests for the circular buffer
+├── RingBufferTest.kt          # Unit tests for the circular buffer
+└── WavTrimmerTest.kt          # Unit tests for trimming and waveform peaks
 ```
 
 ## 🧪 Testing
 
-The core data structure, `RingBuffer`, has a JUnit 4 test suite (16 tests). It runs on your computer, with no phone or emulator needed.
+The core logic is covered by JUnit 4 tests that run on your computer, with no phone or emulator needed: 16 tests for `RingBuffer` and 20 for `WavTrimmer` (exact sample slicing, valid WAV headers, clamping, safe in-place replacement, and waveform peaks).
 
 ```bash
 ./gradlew test

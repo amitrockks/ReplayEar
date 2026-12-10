@@ -19,6 +19,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,6 +45,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -64,11 +68,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -203,13 +212,23 @@ private fun formatTime(ms: Int): String {
 
 /** clip_20261208_161230.wav -> "8 Dec, 4:12 pm" */
 private fun clipTitle(file: File): String {
-    val stamp = file.nameWithoutExtension.removePrefix("clip_")
-    return try {
+    val name = file.nameWithoutExtension
+    val stamp = name.removePrefix("clip_")
+    val base = try {
         val date = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).parse(stamp)
         SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(date!!)
     } catch (_: Exception) {
-        file.nameWithoutExtension
+        name
     }
+    return if (name.contains("_trim")) "$base · trimmed" else base
+}
+
+/** 83400 ms -> "1:23.4" */
+private fun formatPrecise(ms: Int): String {
+    val tenths = ms / 100
+    val minutes = tenths / 600
+    val seconds = (tenths / 10) % 60
+    return "$minutes:${seconds.toString().padStart(2, '0')}.${tenths % 10}"
 }
 
 private fun clipDurationMs(file: File): Int {
@@ -325,10 +344,274 @@ private fun SegmentedRow(
     }
 }
 
+/**
+ * Trim editor: a waveform of the clip with two draggable handles, a preview of the selection,
+ * and a choice between saving a new clip or replacing the original.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrimDialog(
+    file: File,
+    onDismiss: () -> Unit,
+    onSaved: (replaced: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val totalMs = remember(file) { WavTrimmer.durationMs(file).toInt().coerceAtLeast(1) }
+    var range by remember { mutableStateOf(0f..totalMs.toFloat()) }
+    var peaks by remember { mutableStateOf<FloatArray?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var confirmReplace by remember { mutableStateOf(false) }
+    val preview = remember { ClipPlayer() }
+    val previewFile = remember { File(context.cacheDir, "trim_preview.wav") }
+
+    LaunchedEffect(file) {
+        peaks = withContext(Dispatchers.IO) {
+            try { WavTrimmer.peaks(file, 80) } catch (_: Exception) { null }
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            preview.tick()
+            delay(200)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            preview.release()
+            previewFile.delete()
+        }
+    }
+
+    val startMs = range.start.toInt()
+    val endMs = range.endInclusive.toInt()
+    val selectedMs = endMs - startMs
+    val valid = selectedMs >= 500
+    val previewing = preview.path != null && preview.isPlaying
+
+    fun save(replace: Boolean) {
+        scope.launch {
+            busy = true
+            val ok = withContext(Dispatchers.IO) {
+                try {
+                    if (replace) WavTrimmer.trimInPlace(file, startMs.toLong(), endMs.toLong())
+                    else WavTrimmer.trimToNewFile(file, startMs.toLong(), endMs.toLong())
+                    true
+                } catch (e: Exception) {
+                    false
+                }
+            }
+            busy = false
+            if (ok) {
+                Toast.makeText(
+                    context,
+                    if (replace) "Clip trimmed" else "Saved as a new clip",
+                    Toast.LENGTH_SHORT
+                ).show()
+                onSaved(replace)
+            } else {
+                Toast.makeText(context, "Could not trim this clip", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.padding(16.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = ReplayColors.Surface,
+            border = BorderStroke(1.dp, ReplayColors.Outline)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column {
+                    SectionLabel("Trim clip")
+                    Text(
+                        clipTitle(file),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ReplayColors.TextPrimary
+                    )
+                }
+
+                // Waveform with the selected part highlighted, and the two handles on top of it
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(96.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val data = peaks
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        if (data != null && data.isNotEmpty()) {
+                            val maxPeak = (data.maxOrNull() ?: 0f).coerceAtLeast(0.05f)
+                            val slot = size.width / data.size
+                            val barWidth = slot * 0.6f
+                            data.forEachIndexed { i, p ->
+                                val h = (p / maxPeak * size.height).coerceAtLeast(3f)
+                                val centerMs = (i + 0.5f) / data.size * totalMs
+                                val selected = centerMs >= range.start && centerMs <= range.endInclusive
+                                drawRoundRect(
+                                    color = if (selected) ReplayColors.Accent else ReplayColors.Outline,
+                                    topLeft = Offset(i * slot + (slot - barWidth) / 2f, (size.height - h) / 2f),
+                                    size = Size(barWidth, h),
+                                    cornerRadius = CornerRadius(barWidth / 2f)
+                                )
+                            }
+                        }
+                    }
+                    RangeSlider(
+                        value = range,
+                        onValueChange = { range = it },
+                        valueRange = 0f..totalMs.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = ReplayColors.Accent,
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent,
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent
+                        )
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        formatPrecise(startMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                    Text(
+                        "${formatPrecise(selectedMs)} SELECTED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.Accent
+                    )
+                    Text(
+                        formatPrecise(endMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (previewing) {
+                            preview.release()
+                        } else {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        WavTrimmer.trim(file, previewFile, startMs.toLong(), endMs.toLong())
+                                    }
+                                    preview.load(previewFile.absolutePath)
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Could not preview", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                    enabled = valid && !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, ReplayColors.Outline)
+                ) {
+                    Text(
+                        if (previewing) "STOP PREVIEW" else "PREVIEW SELECTION",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (valid) ReplayColors.Accent else ReplayColors.TextMuted
+                    )
+                }
+
+                if (!valid) {
+                    Text(
+                        "Select at least half a second.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ReplayColors.TextMuted
+                    )
+                }
+
+                if (confirmReplace) {
+                    Text(
+                        "This overwrites the original clip. It can't be undone.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ReplayColors.Danger
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                confirmReplace = false
+                                save(true)
+                            },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ReplayColors.Danger,
+                                contentColor = ReplayColors.OnAccent
+                            )
+                        ) { Text("YES, REPLACE", style = MaterialTheme.typography.labelLarge) }
+                        TextButton(onClick = { confirmReplace = false }) {
+                            Text("BACK", style = MaterialTheme.typography.labelLarge, color = ReplayColors.TextMuted)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = { save(false) },
+                        enabled = valid && !busy,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ReplayColors.Accent,
+                            contentColor = ReplayColors.OnAccent,
+                            disabledContainerColor = ReplayColors.SurfaceHigh,
+                            disabledContentColor = ReplayColors.TextMuted
+                        )
+                    ) {
+                        Text(
+                            if (busy) "SAVING..." else "SAVE AS NEW CLIP",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TextButton(
+                            onClick = { confirmReplace = true },
+                            enabled = valid && !busy
+                        ) {
+                            Text(
+                                "REPLACE ORIGINAL",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (valid && !busy) ReplayColors.Danger else ReplayColors.TextMuted
+                            )
+                        }
+                        TextButton(onClick = onDismiss, enabled = !busy) {
+                            Text(
+                                "CANCEL",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ReplayColors.TextMuted
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ClipCard(
     file: File,
     player: ClipPlayer,
+    version: Int,
+    onTrim: () -> Unit,
     onShare: () -> Unit,
     onDownload: () -> Unit,
     onDelete: () -> Unit
@@ -386,7 +669,7 @@ private fun ClipCard(
                         color = ReplayColors.TextPrimary
                     )
                     Text(
-                        formatTime(clipDurationMs(file)),
+                        formatTime(remember(file, version) { clipDurationMs(file) }),
                         style = MaterialTheme.typography.labelSmall,
                         color = ReplayColors.TextMuted
                     )
@@ -397,6 +680,10 @@ private fun ClipCard(
                         Text("⋮", color = ReplayColors.TextMuted)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Trim") },
+                            onClick = { menuOpen = false; onTrim() }
+                        )
                         DropdownMenuItem(
                             text = { Text("Share") },
                             onClick = { menuOpen = false; onShare() }
@@ -482,6 +769,7 @@ fun ReplayEarScreen() {
     var clips by remember { mutableStateOf(listClips(context)) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val player = remember { ClipPlayer() }
+    var trimming by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(version) { clips = listClips(context) }
     LaunchedEffect(Unit) {
@@ -514,6 +802,18 @@ fun ReplayEarScreen() {
             ((now - startedAt) / 1000).toInt().coerceIn(0, activeSeconds)
         else 0
     val progress = if (activeSeconds > 0) bufferedSeconds.toFloat() / activeSeconds else 0f
+
+    trimming?.let { target ->
+        TrimDialog(
+            file = target,
+            onDismiss = { trimming = null },
+            onSaved = { replaced ->
+                if (replaced && player.path == target.absolutePath) player.release()
+                RecorderService.clipsVersion.value += 1
+                trimming = null
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().systemBarsPadding(),
@@ -654,6 +954,8 @@ fun ReplayEarScreen() {
                 ClipCard(
                     file = file,
                     player = player,
+                    version = version,
+                    onTrim = { trimming = file },
                     onShare = { ClipExport.share(context, file) },
                     onDownload = {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
