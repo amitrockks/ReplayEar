@@ -35,7 +35,7 @@ You are in a conversation. Someone says something, the topic drifts, and suddenl
 | | Feature | Details |
 |---|---|---|
 | 🔁 | **Rolling buffer** | Continuously keeps only the last *N* minutes of audio in memory |
-| ⏱️ | **Adjustable length** | Choose 1, 2, 3, 5 or 10 minutes |
+| ⏱️ | **Adjustable length** | Choose 1, 2, 3, 5 or 10 minutes, or set any custom length from 1 to 20 minutes |
 | 💾 | **One-tap save** | Save the buffer as a playable `.wav` clip from the app or the notification |
 | ⚡ | **Quick Settings tile** | Save a clip from the notification shade without opening the app |
 | 🔔 | **Foreground service** | A visible notification while listening, with *Save* and *Stop* actions |

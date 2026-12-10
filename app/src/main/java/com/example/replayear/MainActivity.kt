@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +48,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -73,6 +76,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -221,6 +225,86 @@ private fun clipTitle(file: File): String {
         name
     }
     return if (name.contains("_trim")) "$base · trimmed" else base
+}
+
+private val PRESET_SECONDS = listOf(60, 120, 180, 300, 600)
+
+/**
+ * The buffer lives in RAM, and saving makes a temporary copy, so memory use can briefly double.
+ * 20 minutes is about 38 MB (up to about 77 MB while saving), which phones handle comfortably.
+ */
+private const val MIN_CUSTOM_MINUTES = 1
+private const val MAX_CUSTOM_MINUTES = 20
+
+@Composable
+private fun CustomLengthDialog(
+    initialMinutes: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var text by remember { mutableStateOf(initialMinutes.coerceIn(MIN_CUSTOM_MINUTES, MAX_CUSTOM_MINUTES).toString()) }
+    val minutes = text.toIntOrNull()
+    val valid = minutes != null && minutes in MIN_CUSTOM_MINUTES..MAX_CUSTOM_MINUTES
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = ReplayColors.Surface,
+            border = BorderStroke(1.dp, ReplayColors.Outline)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SectionLabel("Custom buffer length")
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { new ->
+                        if (new.length <= 2 && new.all { it.isDigit() }) text = new
+                    },
+                    label = { Text("Minutes ($MIN_CUSTOM_MINUTES to $MAX_CUSTOM_MINUTES)") },
+                    singleLine = true,
+                    isError = text.isNotEmpty() && !valid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = ReplayColors.TextPrimary,
+                        unfocusedTextColor = ReplayColors.TextPrimary,
+                        focusedBorderColor = ReplayColors.Accent,
+                        unfocusedBorderColor = ReplayColors.Outline,
+                        focusedLabelColor = ReplayColors.Accent,
+                        unfocusedLabelColor = ReplayColors.TextMuted,
+                        cursorColor = ReplayColors.Accent
+                    )
+                )
+                Text(
+                    if (valid) {
+                        // 16 kHz, 16-bit mono audio is about 1.92 MB per minute
+                        val mb = (minutes!! * 192 + 50) / 100
+                        "USES ABOUT $mb MB OF MEMORY, UP TO DOUBLE WHILE SAVING"
+                    } else {
+                        "ENTER A WHOLE NUMBER FROM $MIN_CUSTOM_MINUTES TO $MAX_CUSTOM_MINUTES"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ReplayColors.TextMuted
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("CANCEL", style = MaterialTheme.typography.labelLarge, color = ReplayColors.TextMuted)
+                    }
+                    TextButton(onClick = { onConfirm(minutes!!) }, enabled = valid) {
+                        Text(
+                            "SET",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (valid) ReplayColors.Accent else ReplayColors.TextMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** 83400 ms -> "1:23.4" */
@@ -770,6 +854,7 @@ fun ReplayEarScreen() {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val player = remember { ClipPlayer() }
     var trimming by remember { mutableStateOf<File?>(null) }
+    var showCustom by remember { mutableStateOf(false) }
 
     LaunchedEffect(version) { clips = listClips(context) }
     LaunchedEffect(Unit) {
@@ -802,6 +887,18 @@ fun ReplayEarScreen() {
             ((now - startedAt) / 1000).toInt().coerceIn(0, activeSeconds)
         else 0
     val progress = if (activeSeconds > 0) bufferedSeconds.toFloat() / activeSeconds else 0f
+
+    if (showCustom) {
+        CustomLengthDialog(
+            initialMinutes = seconds / 60,
+            onDismiss = { showCustom = false },
+            onConfirm = { minutes ->
+                seconds = minutes * 60
+                prefs.edit().putInt("seconds", seconds).apply()
+                showCustom = false
+            }
+        )
+    }
 
     trimming?.let { target ->
         TrimDialog(
@@ -920,6 +1017,14 @@ fun ReplayEarScreen() {
                         prefs.edit().putInt("seconds", it).apply()
                     }
                 )
+                val isCustom = seconds !in PRESET_SECONDS
+                TextButton(onClick = { showCustom = true }) {
+                    Text(
+                        if (isCustom) "CUSTOM · ${seconds / 60} MIN  ✎" else "CUSTOM LENGTH…",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isCustom) ReplayColors.Accent else ReplayColors.TextMuted
+                    )
+                }
                 if (running) {
                     Text(
                         "Applies the next time you start listening.",
