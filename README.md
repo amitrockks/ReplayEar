@@ -40,9 +40,12 @@ You are in a conversation. Someone says something, the topic drifts, and suddenl
 | ⚡ | **Quick Settings tile** | Save a clip from the notification shade without opening the app |
 | 🔔 | **Foreground service** | A visible notification while listening, with *Save* and *Stop* actions |
 | 📂 | **Clip library** | Play back or delete saved clips inside the app |
-| ▶️ | **Built-in player** | Seek bar, pause and resume, 10-second skip back and forward, and 1x / 1.5x / 2x speed || 📤 | **Share and export** | Share a clip to any app, or copy it to `Downloads/ReplayEar`, only when you choose |
+| ▶️ | **Built-in player** | Seek bar, pause and resume, 10-second skip back and forward, and 1x / 1.5x / 2x speed |
+| 📤 | **Share and export** | Share a clip to any app, or copy it to `Downloads/ReplayEar`, only when you choose |
 | ✂️ | **Trim clips** | Pick a start and end on a waveform, preview the selection, then save it as a new clip or replace the original |
 | 📊 | **Live buffer meter** | See at a glance how much audio is currently held |
+| ⏰ | **Scheduled reminder** | Pick a time and days. A notification appears with a one-tap **Start listening** button |
+| ⏲️ | **Auto-stop timer** | Listen for 30 minutes up to 8 hours, then stop on its own to save battery |
 | 🔒 | **Private by design** | No network access, no accounts, no cloud. Everything stays on your phone |
 
 ## 🧠 How it works
@@ -104,6 +107,9 @@ cd ReplayEar
 app/src/main/
 ├── java/com/example/replayear/
 │   ├── MainActivity.kt        # Compose UI: controls, length picker, clip list
+│   ├── ScheduleSection.kt     # Reminder and auto-stop settings card
+│   ├── Reminders.kt           # Alarm scheduling, reminder notification, boot receiver
+│   ├── ScheduleMath.kt        # Pure logic: next reminder time, day masks, time labels
 │   ├── RecorderService.kt     # Foreground service: mic capture, save, notification
 │   ├── RingBuffer.kt          # Thread-safe circular byte buffer
 │   ├── WavWriter.kt           # Writes raw PCM to a playable .wav file
@@ -119,12 +125,13 @@ app/src/main/
 
 app/src/test/java/com/example/replayear/
 ├── RingBufferTest.kt          # Unit tests for the circular buffer
-└── WavTrimmerTest.kt          # Unit tests for trimming and waveform peaks
+├── WavTrimmerTest.kt          # Unit tests for trimming and waveform peaks
+└── ScheduleMathTest.kt        # Unit tests for reminder timing, days, time zones and DST
 ```
 
 ## 🧪 Testing
 
-The core logic is covered by JUnit 4 tests that run on your computer, with no phone or emulator needed: 16 tests for `RingBuffer` and 20 for `WavTrimmer` (exact sample slicing, valid WAV headers, clamping, safe in-place replacement, and waveform peaks).
+The core logic is covered by JUnit 4 tests that run on your computer, with no phone or emulator needed: 16 tests for `RingBuffer`, 20 for `WavTrimmer` (exact sample slicing, valid WAV headers, clamping, safe in-place replacement, and waveform peaks) and 14 for `ScheduleMath` (next reminder time, chosen days, time zones and daylight-saving gaps).
 
 ```bash
 ./gradlew test
@@ -149,7 +156,10 @@ Or in Android Studio: right-click `RingBufferTest` → **Run 'RingBufferTest'**.
 | `RECORD_AUDIO` | To listen to the microphone |
 | `FOREGROUND_SERVICE` | To keep listening while the app is in the background |
 | `FOREGROUND_SERVICE_MICROPHONE` | Required by Android 14+ for a microphone foreground service |
-| `POST_NOTIFICATIONS` | To show the "listening" notification on Android 13+ |
+| `POST_NOTIFICATIONS` | To show the "listening" and reminder notifications on Android 13+ |
+| `SCHEDULE_EXACT_ALARM` | Optional. Lets the reminder fire at the exact minute. Without it, Android may delay it by a few minutes |
+| `RECEIVE_BOOT_COMPLETED` | To set the next reminder again after the phone restarts. It does not start the microphone |
+
 ReplayEar does **not** request internet access.
 
 ## ⚠️ Known limitations
@@ -157,7 +167,8 @@ ReplayEar does **not** request internet access.
 - **Android restricts background microphone use.** Since Android 12 and 14, the app must be opened by you to start listening. After a reboot or if the system kills the service, reopen the app.
 - **Aggressive battery managers** (Xiaomi, Oppo, Vivo, Realme, some Samsung) may stop the service. Set the app's battery usage to **Unrestricted** if that happens.
 - **Phone and VoIP calls** can take over the microphone, so the buffer may go silent during a call.
-- **Buffer length changes** apply the next time you start listening.
+- **Reminders can't start the microphone by themselves.** Android doesn't allow a microphone service to be created from the background, even by an exact alarm. The reminder shows a notification, and tapping **Start listening** in it begins listening.
+- **Buffer length and auto-stop changes** apply the next time you start listening.
 - Clips are saved as **uncompressed WAV**, which is simple and reliable but larger than compressed formats.
 
 ## 🗺️ Roadmap

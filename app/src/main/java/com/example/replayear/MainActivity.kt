@@ -340,7 +340,7 @@ private fun sendToService(context: Context, action: String) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun SectionLabel(text: String) {
+internal fun SectionLabel(text: String) {
     Text(
         text.uppercase(),
         style = MaterialTheme.typography.labelSmall,
@@ -392,7 +392,7 @@ private fun ListenButton(running: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SegmentedRow(
+internal fun SegmentedRow(
     options: List<Pair<Int, String>>,
     selected: Int,
     onSelect: (Int) -> Unit
@@ -1034,6 +1034,9 @@ fun ReplayEarScreen() {
                 }
             }
         }
+
+        // Schedule: reminder + auto-stop
+        item { ScheduleSection() }
 
         // Clips
         item {

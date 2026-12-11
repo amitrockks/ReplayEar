@@ -1,5 +1,6 @@
 package com.example.replayear
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,25 +8,24 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
-import android.os.Build
 
 class RecorderService : Service() {
 
@@ -38,12 +38,15 @@ class RecorderService : Service() {
         const val SAMPLE_RATE = 16000            // 16 kHz mono is plenty for speech
         private const val CHANNEL_ID = "replayear_recording"
         private const val NOTIFICATION_ID = 1
+        const val REMINDER_NOTIFICATION_ID = 2
 
         /** Observed by the UI. */
         val running = MutableStateFlow(false)
+        val clipsVersion = MutableStateFlow(0)
+
+        /** When listening began (epoch millis) and the buffer length in use. 0 when stopped. */
         val startedAt = MutableStateFlow(0L)
         val activeSeconds = MutableStateFlow(0)
-        val clipsVersion = MutableStateFlow(0)
 
         fun clipsDir(context: Context): File =
             File(context.filesDir, "clips").apply { mkdirs() }
@@ -54,6 +57,9 @@ class RecorderService : Service() {
     private var readThread: Thread? = null
     @Volatile private var recording = false
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Epoch millis at which the notification shows the auto-stop time; 0 = no auto-stop. */
+    private var autoStopAtWallClock = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,6 +86,14 @@ class RecorderService : Service() {
             return
         }
         try {
+            // The reminder (if it was shown) has done its job.
+            getSystemService(NotificationManager::class.java).cancel(REMINDER_NOTIFICATION_ID)
+
+            // Auto-stop: how long to listen, if the user chose a limit.
+            val autoStopMinutes = ScheduleStore.load(this).autoStopMinutes
+            val autoStopMillis = autoStopMinutes * 60_000L
+            autoStopAtWallClock = if (autoStopMillis > 0) System.currentTimeMillis() + autoStopMillis else 0L
+
             createChannel()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(
@@ -94,6 +108,7 @@ class RecorderService : Service() {
             val minBuf = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
+            @Suppress("MissingPermission") // checked at the top of this function
             val rec = AudioRecord(
                 MediaRecorder.AudioSource.MIC,
                 SAMPLE_RATE,
@@ -107,7 +122,14 @@ class RecorderService : Service() {
                 return
             }
 
-            ring = RingBuffer(seconds * SAMPLE_RATE * 2)   // 2 bytes per 16-bit sample
+            val newRing = try {
+                RingBuffer(seconds * SAMPLE_RATE * 2)   // 2 bytes per 16-bit sample
+            } catch (_: OutOfMemoryError) {
+                rec.release()
+                fail("Not enough memory for that length. Try a shorter one.")
+                return
+            }
+            ring = newRing
             recorder = rec
             recording = true
             running.value = true
@@ -115,11 +137,25 @@ class RecorderService : Service() {
             startedAt.value = System.currentTimeMillis()
             rec.startRecording()
 
+            // elapsedRealtime keeps counting while the phone sleeps, unlike uptime or Handler delays.
+            val stopAtElapsed =
+                if (autoStopMillis > 0) SystemClock.elapsedRealtime() + autoStopMillis else Long.MAX_VALUE
+
             readThread = Thread {
                 val chunk = ByteArray(4096)
                 while (recording) {
+                    if (SystemClock.elapsedRealtime() >= stopAtElapsed) {
+                        mainHandler.post {
+                            if (recording) {
+                                toast("Auto-stopped")
+                                stopRecording()
+                                stopSelf()
+                            }
+                        }
+                        break
+                    }
                     val n = rec.read(chunk, 0, chunk.size)
-                    if (n > 0) ring?.write(chunk, 0, n) else if (n < 0) break
+                    if (n > 0) newRing.write(chunk, 0, n) else if (n < 0) break
                 }
             }.also { it.start() }
         } catch (e: Exception) {
@@ -137,6 +173,7 @@ class RecorderService : Service() {
         recorder = null
         readThread = null
         ring = null
+        autoStopAtWallClock = 0L
         running.value = false
         startedAt.value = 0L
         activeSeconds.value = 0
@@ -149,7 +186,12 @@ class RecorderService : Service() {
             toast("Start recording first")
             return
         }
-        val pcm = r.snapshot()
+        val pcm = try {
+            r.snapshot()
+        } catch (_: OutOfMemoryError) {
+            toast("Not enough memory to save this much audio")
+            return
+        }
         if (pcm.size < SAMPLE_RATE * 2) {      // under 1 second
             toast("Nothing to save yet")
             return
@@ -188,11 +230,18 @@ class RecorderService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-    private fun buildNotification(): Notification =
-        NotificationCompat.Builder(this, CHANNEL_ID)
+    private fun buildNotification(): Notification {
+        val text = if (autoStopAtWallClock > 0) {
+            val at = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(autoStopAtWallClock))
+            "Stops automatically at $at. Audio stays in memory until you tap Save"
+        } else {
+            "Audio stays in memory until you tap Save"
+        }
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("ReplayEar is listening")
-            .setContentText("Audio stays in memory until you tap Save")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setOngoing(true)
             .setContentIntent(
                 PendingIntent.getActivity(
@@ -203,6 +252,7 @@ class RecorderService : Service() {
             .addAction(0, "Save last clip", serviceIntent(ACTION_SAVE, 1))
             .addAction(0, "Stop", serviceIntent(ACTION_STOP, 2))
             .build()
+    }
 
     override fun onDestroy() {
         stopRecording()
