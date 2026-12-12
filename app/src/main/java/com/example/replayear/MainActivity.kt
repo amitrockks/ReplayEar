@@ -224,7 +224,10 @@ private fun clipTitle(file: File): String {
     } catch (_: Exception) {
         name
     }
-    return if (name.contains("_trim")) "$base · trimmed" else base
+    var label = base
+    if (name.contains(AutoSaveMath.SUFFIX)) label += " · auto"
+    if (name.contains("_trim")) label += " · trimmed"
+    return label
 }
 
 private val PRESET_SECONDS = listOf(60, 120, 180, 300, 600)

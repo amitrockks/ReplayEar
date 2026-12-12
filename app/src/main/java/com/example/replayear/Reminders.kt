@@ -20,7 +20,9 @@ data class Schedule(
     val minute: Int = 0,
     val daysMask: Int = ScheduleMath.ALL_DAYS,
     /** 0 means "never stop automatically". */
-    val autoStopMinutes: Int = 0
+    val autoStopMinutes: Int = 0,
+    /** 0 means "no automatic saving". Otherwise a clip of the new audio is saved this often. */
+    val autoSaveMinutes: Int = 0
 )
 
 object ScheduleStore {
@@ -36,7 +38,8 @@ object ScheduleStore {
             hour = p.getInt("sched_hour", 9).coerceIn(0, 23),
             minute = p.getInt("sched_minute", 0).coerceIn(0, 59),
             daysMask = p.getInt("sched_days", ScheduleMath.ALL_DAYS) and ScheduleMath.ALL_DAYS,
-            autoStopMinutes = p.getInt("autostop_min", 0).coerceAtLeast(0)
+            autoStopMinutes = p.getInt("autostop_min", 0).coerceAtLeast(0),
+            autoSaveMinutes = p.getInt("autosave_min", 0).coerceAtLeast(0)
         )
     }
 
@@ -47,6 +50,7 @@ object ScheduleStore {
             .putInt("sched_minute", s.minute)
             .putInt("sched_days", s.daysMask)
             .putInt("autostop_min", s.autoStopMinutes)
+            .putInt("autosave_min", s.autoSaveMinutes)
             .apply()
     }
 

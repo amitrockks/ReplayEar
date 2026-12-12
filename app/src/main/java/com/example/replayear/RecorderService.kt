@@ -61,6 +61,9 @@ class RecorderService : Service() {
     /** Epoch millis at which the notification shows the auto-stop time; 0 = no auto-stop. */
     private var autoStopAtWallClock = 0L
 
+    /** Minutes between automatic saves for this session; 0 = off. Shown in the notification. */
+    private var autoSaveEveryMinutes = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -89,9 +92,11 @@ class RecorderService : Service() {
             // The reminder (if it was shown) has done its job.
             getSystemService(NotificationManager::class.java).cancel(REMINDER_NOTIFICATION_ID)
 
-            // Auto-stop: how long to listen, if the user chose a limit.
-            val autoStopMinutes = ScheduleStore.load(this).autoStopMinutes
-            val autoStopMillis = autoStopMinutes * 60_000L
+            // Auto-stop and auto-save settings, read once when listening starts.
+            val settings = ScheduleStore.load(this)
+            val autoStopMillis = settings.autoStopMinutes * 60_000L
+            autoSaveEveryMinutes = settings.autoSaveMinutes
+            val autoSaveMillis = autoSaveEveryMinutes * 60_000L
             autoStopAtWallClock = if (autoStopMillis > 0) System.currentTimeMillis() + autoStopMillis else 0L
 
             createChannel()
@@ -141,6 +146,11 @@ class RecorderService : Service() {
             val stopAtElapsed =
                 if (autoStopMillis > 0) SystemClock.elapsedRealtime() + autoStopMillis else Long.MAX_VALUE
 
+            val now0 = SystemClock.elapsedRealtime()
+            var nextAutoSave = if (autoSaveMillis > 0) now0 + autoSaveMillis else Long.MAX_VALUE
+            var totalWritten = 0L       // bytes recorded this session; only this thread touches it
+            var lastSavedTotal = 0L
+
             readThread = Thread {
                 val chunk = ByteArray(4096)
                 while (recording) {
@@ -155,7 +165,19 @@ class RecorderService : Service() {
                         break
                     }
                     val n = rec.read(chunk, 0, chunk.size)
-                    if (n > 0) newRing.write(chunk, 0, n) else if (n < 0) break
+                    if (n > 0) {
+                        newRing.write(chunk, 0, n)
+                        totalWritten += n
+                    } else if (n < 0) break
+
+                    if (SystemClock.elapsedRealtime() >= nextAutoSave) {
+                        nextAutoSave += autoSaveMillis
+                        // Writing happens on this same thread, so the snapshot is exact: it ends at
+                        // the newest byte, and nothing is added while it is being copied.
+                        if (autoSaveNewAudio(newRing, totalWritten, lastSavedTotal)) {
+                            lastSavedTotal = totalWritten
+                        }
+                    }
                 }
             }.also { it.start() }
         } catch (e: Exception) {
@@ -174,6 +196,7 @@ class RecorderService : Service() {
         readThread = null
         ring = null
         autoStopAtWallClock = 0L
+        autoSaveEveryMinutes = 0
         running.value = false
         startedAt.value = 0L
         activeSeconds.value = 0
@@ -206,6 +229,35 @@ class RecorderService : Service() {
         }.start()
     }
 
+    /**
+     * Saves only the audio recorded since the last auto-save, capped at what the buffer still holds.
+     * Returns true if a clip was written (or started writing), so the caller can move its marker.
+     */
+    private fun autoSaveNewAudio(ring: RingBuffer, totalWritten: Long, lastSavedTotal: Long): Boolean {
+        val snapshot = try {
+            ring.snapshot()
+        } catch (_: OutOfMemoryError) {
+            return false
+        }
+        val count = AutoSaveMath.bytesToSave(totalWritten, lastSavedTotal, snapshot.size)
+        if (count < SAMPLE_RATE * 2) return false          // under 1 second of new audio
+        val pcm = AutoSaveMath.tail(snapshot, count)
+
+        Thread {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val dir = clipsDir(this)
+            WavWriter.write(File(dir, "clip_$stamp${AutoSaveMath.SUFFIX}.wav"), pcm, SAMPLE_RATE)
+
+            // Keep storage in check: auto-saved clips expire after a week.
+            val now = System.currentTimeMillis()
+            dir.listFiles { f -> f.extension == "wav" }?.forEach { f ->
+                if (AutoSaveMath.isExpired(f.nameWithoutExtension, f.lastModified(), now)) f.delete()
+            }
+            clipsVersion.value += 1
+        }.start()
+        return true
+    }
+
     private fun fail(message: String) {
         toast(message)
         stopRecording()
@@ -231,12 +283,17 @@ class RecorderService : Service() {
         )
 
     private fun buildNotification(): Notification {
-        val text = if (autoStopAtWallClock > 0) {
+        val parts = ArrayList<String>()
+        if (autoStopAtWallClock > 0) {
             val at = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(autoStopAtWallClock))
-            "Stops automatically at $at. Audio stays in memory until you tap Save"
-        } else {
-            "Audio stays in memory until you tap Save"
+            parts.add("Stops automatically at $at")
         }
+        if (autoSaveEveryMinutes > 0) {
+            parts.add("Auto-saves every $autoSaveEveryMinutes min")
+        } else {
+            parts.add("Audio stays in memory until you tap Save")
+        }
+        val text = parts.joinToString(". ")
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentTitle("ReplayEar is listening")

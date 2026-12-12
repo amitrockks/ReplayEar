@@ -53,6 +53,9 @@ import java.util.Locale
 private val AUTO_STOP_OPTIONS =
     listOf(0 to "Off", 30 to "30m", 60 to "1h", 120 to "2h", 240 to "4h", 480 to "8h")
 
+private val AUTO_SAVE_OPTIONS =
+    listOf(0 to "Off", 5 to "5m", 10 to "10m", 15 to "15m", 30 to "30m", 60 to "1h")
+
 private val DAY_LABELS = listOf("M", "T", "W", "T", "F", "S", "S")
 
 /** The "Scheduled reminder" card and the "Auto-stop" picker on the main screen. */
@@ -259,6 +262,30 @@ fun ScheduleSection() {
             else "Stops listening by itself after this long. Applies the next time you start.",
             style = MaterialTheme.typography.labelSmall,
             color = ReplayColors.TextMuted
+        )
+
+        SectionLabel("Auto-save")
+        SegmentedRow(
+            options = AUTO_SAVE_OPTIONS,
+            selected = schedule.autoSaveMinutes,
+            onSelect = { update(schedule.copy(autoSaveMinutes = it)) }
+        )
+        val bufferSeconds = ScheduleStore.bufferSeconds(context)
+        Text(
+            when {
+                schedule.autoSaveMinutes == 0 ->
+                    "Off. Audio is only saved when you tap Save."
+                AutoSaveMath.leavesGaps(schedule.autoSaveMinutes, bufferSeconds) ->
+                    "Your buffer is only ${bufferSeconds / 60} min, so saving every " +
+                        "${schedule.autoSaveMinutes} min leaves gaps. Pick a longer buffer or a shorter interval."
+                else ->
+                    "Saves the new audio every ${schedule.autoSaveMinutes} min while listening. " +
+                        "Uses about ${"%.0f".format(schedule.autoSaveMinutes * 1.9)} MB per save. " +
+                        "Auto-saved clips are deleted after ${AutoSaveMath.RETENTION_DAYS} days."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (AutoSaveMath.leavesGaps(schedule.autoSaveMinutes, bufferSeconds))
+                ReplayColors.Danger else ReplayColors.TextMuted
         )
     }
 
