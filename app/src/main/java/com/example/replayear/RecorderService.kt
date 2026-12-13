@@ -50,6 +50,21 @@ class RecorderService : Service() {
 
         fun clipsDir(context: Context): File =
             File(context.filesDir, "clips").apply { mkdirs() }
+
+        /** The live buffer, so the app can look into it. Null when not listening. */
+        @Volatile
+        private var liveRing: RingBuffer? = null
+
+        /**
+         * A copy of the audio the buffer holds right now, oldest first, or null when not listening
+         * (or when there isn't enough memory to copy it). Nothing is written to disk.
+         */
+        fun liveSnapshot(): ByteArray? =
+            try {
+                liveRing?.snapshot()
+            } catch (_: OutOfMemoryError) {
+                null
+            }
     }
 
     private var ring: RingBuffer? = null
@@ -135,6 +150,7 @@ class RecorderService : Service() {
                 return
             }
             ring = newRing
+            liveRing = newRing
             recorder = rec
             recording = true
             running.value = true
@@ -195,6 +211,7 @@ class RecorderService : Service() {
         recorder = null
         readThread = null
         ring = null
+        liveRing = null
         autoStopAtWallClock = 0L
         autoSaveEveryMinutes = 0
         running.value = false

@@ -858,6 +858,7 @@ fun ReplayEarScreen() {
     val player = remember { ClipPlayer() }
     var trimming by remember { mutableStateOf<File?>(null) }
     var showCustom by remember { mutableStateOf(false) }
+    var showPeek by remember { mutableStateOf(false) }
 
     LaunchedEffect(version) { clips = listClips(context) }
     LaunchedEffect(Unit) {
@@ -901,6 +902,10 @@ fun ReplayEarScreen() {
                 showCustom = false
             }
         )
+    }
+
+    if (showPeek) {
+        PeekDialog(onDismiss = { showPeek = false })
     }
 
     trimming?.let { target ->
@@ -1004,6 +1009,23 @@ fun ReplayEarScreen() {
                 Text(
                     "SAVE LAST ${shownSeconds / 60} MIN",
                     style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+
+        // Peek and pick
+        item {
+            OutlinedButton(
+                onClick = { showPeek = true },
+                enabled = running,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (running) ReplayColors.Accent else ReplayColors.Outline)
+            ) {
+                Text(
+                    "PEEK AND PICK",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (running) ReplayColors.Accent else ReplayColors.TextMuted
                 )
             }
         }

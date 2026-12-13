@@ -45,6 +45,7 @@ You are in a conversation. Someone says something, the topic drifts, and suddenl
 | ✂️ | **Trim clips** | Pick a start and end on a waveform, preview the selection, then save it as a new clip or replace the original |
 | 📊 | **Live buffer meter** | See at a glance how much audio is currently held |
 | ⏰ | **Scheduled reminder** | Pick a time and days. A notification appears with a one-tap **Start listening** button |
+| 🔍 | **Peek and pick** | Open a frozen copy of the live buffer as a waveform, drag a range, play it from memory, and save only that part. Nothing is written to storage until you tap Save |
 | 💾 | **Auto-save** | While listening, save the new audio as a clip every 5 minutes to 1 hour. Auto-saved clips are deleted after 7 days |
 | ⏲️ | **Auto-stop timer** | Listen for 30 minutes up to 8 hours, then stop on its own to save battery |
 | 🔒 | **Private by design** | No network access, no accounts, no cloud. Everything stays on your phone |
@@ -111,6 +112,9 @@ app/src/main/
 │   ├── ScheduleSection.kt     # Reminder and auto-stop settings card
 │   ├── Reminders.kt           # Alarm scheduling, reminder notification, boot receiver
 │   ├── ScheduleMath.kt        # Pure logic: next reminder time, day masks, time labels
+│   ├── PeekDialog.kt          # Peek and pick screen: waveform, range selection, preview, save
+│   ├── MemoryPlayer.kt        # Plays raw audio straight from memory (AudioTrack), no file
+│   ├── PcmTools.kt            # Pure logic: slice, waveform peaks, time labels, unique file names
 │   ├── AutoSaveMath.kt        # Pure logic: what to auto-save, expiry of old auto-saves
 │   ├── RecorderService.kt     # Foreground service: mic capture, save, notification
 │   ├── RingBuffer.kt          # Thread-safe circular byte buffer
@@ -129,12 +133,13 @@ app/src/test/java/com/example/replayear/
 ├── RingBufferTest.kt          # Unit tests for the circular buffer
 ├── WavTrimmerTest.kt          # Unit tests for trimming and waveform peaks
 ├── ScheduleMathTest.kt        # Unit tests for reminder timing, days, time zones and DST
+├── PcmToolsTest.kt            # Unit tests for slicing, peaks, labels and file names
 └── AutoSaveMathTest.kt        # Unit tests for auto-save slicing, expiry and gap warning
 ```
 
 ## 🧪 Testing
 
-The core logic is covered by JUnit 4 tests that run on your computer, with no phone or emulator needed: 16 tests for `RingBuffer`, 20 for `WavTrimmer` (exact sample slicing, valid WAV headers, clamping, safe in-place replacement, and waveform peaks), 14 for `ScheduleMath` (next reminder time, chosen days, time zones and daylight-saving gaps) and 15 for `AutoSaveMath` (no gaps or repeats between auto-saves, large counters, expiry of old auto-saves).
+The core logic is covered by JUnit 4 tests that run on your computer, with no phone or emulator needed: 16 tests for `RingBuffer`, 20 for `WavTrimmer` (exact sample slicing, valid WAV headers, clamping, safe in-place replacement, and waveform peaks), 14 for `ScheduleMath` (next reminder time, chosen days, time zones and daylight-saving gaps), 15 for `AutoSaveMath` (no gaps or repeats between auto-saves, large counters, expiry of old auto-saves) and 18 for `PcmTools` (exact slicing, waveform peaks, labels, unique file names).
 
 ```bash
 ./gradlew test
@@ -172,6 +177,7 @@ ReplayEar does **not** request internet access.
 - **Phone and VoIP calls** can take over the microphone, so the buffer may go silent during a call.
 - **Reminders can't start the microphone by themselves.** Android doesn't allow a microphone service to be created from the background, even by an exact alarm. The reminder shows a notification, and tapping **Start listening** in it begins listening.
 - **Auto-save records everything while it is on**, so it adds up to about 2.7 GB a day if left running around the clock. That is why auto-saved clips expire after 7 days, and why it pairs well with the auto-stop timer.
+- **Previewing in Peek and pick plays through the speaker, and the microphone can hear it.** Use headphones so the live buffer stays clean.
 - **Buffer length, auto-stop and auto-save changes** apply the next time you start listening.
 - Clips are saved as **uncompressed WAV**, which is simple and reliable but larger than compressed formats.
 
